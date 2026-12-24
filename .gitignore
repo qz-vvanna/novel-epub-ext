@@ -1,0 +1,19 @@
+# 忽略规则
+node_modules/
+*.zip
+*.crx
+*.pem
+*.key
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 本地备份与临时文件
+*.bak
+*.old
+*.log
+*-local.*

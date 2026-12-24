@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Novel to EPUB · 小说抓取</title>
+<style>
+  :root { color-scheme: dark; --line: rgba(255,255,255,.09); --dim: rgba(255,255,255,.45); }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 20px 40px; background: #0a0d12; color: rgba(255,255,255,.9);
+    font: 14px/1.65 "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 17px; margin: 0 0 4px; color: #22d3ee; letter-spacing: .5px; }
+  .sub { font-size: 12px; color: var(--dim); margin-bottom: 18px; }
+  .row { display: flex; gap: 10px; }
+  .row > div { flex: 1; }
+  label { display: block; margin: 11px 0 4px; font-size: 12px; color: var(--dim); }
+  input, textarea {
+    width: 100%; padding: 8px 10px; background: #12171f; color: rgba(255,255,255,.92);
+    border: 1px solid var(--line); border-radius: 8px; font: inherit; outline: none;
+  }
+  input:focus, textarea:focus { border-color: #22d3ee; }
+  textarea { height: 220px; font: 12px/1.6 Consolas, monospace; resize: vertical; }
+  .btns { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  button {
+    padding: 9px 18px; border: 0; border-radius: 999px; font: 600 13px inherit; cursor: pointer;
+  }
+  #btnAnalyze { background: #1b2c33; color: #7fe3f0; border: 1px solid #1f4a54; }
+  #btnRun { background: #22d3ee; color: #04222b; }
+  button:disabled { opacity: .45; cursor: default; }
+  .meta { margin-top: 8px; font-size: 12px; color: var(--dim); }
+  pre {
+    margin: 14px 0 0; height: 190px; overflow: auto; padding: 10px 12px;
+    background: #0e131a; border: 1px solid var(--line); border-radius: 10px;
+    font: 12px/1.55 Consolas, monospace; color: rgba(255,255,255,.66); white-space: pre-wrap; word-break: break-all;
+  }
+  .tip { margin-top: 12px; font-size: 12px; color: rgba(255,255,255,.32); }
+  details { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; background: #0c1117; }
+  summary { cursor: pointer; padding: 10px 0; font-size: 13px; color: #7fe3f0; outline: none; }
+  details[open] summary { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+  .batch { padding-bottom: 14px; }
+  #batchUrls { height: 130px; }
+  #btnBatchStop { background: #2a1a1a; color: #f0a0a0; border: 1px solid #533030; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>小说抓取 → EPUB</h1>
+  <div class="sub">这是独立页面，抓取过程中请不要关闭本标签页。<span id="ver"></span></div>
+
+  <label>起始网址（某本书的第一章，或目录页）</label>
+  <input id="startUrl">
+
+  <div class="row">
+    <div>
+      <label>书名</label>
+      <input id="title" placeholder="自动识别，可手改">
+    </div>
+    <div>
+      <label>作者（可空）</label>
+      <input id="author">
+    </div>
+    <div style="flex:0 0 120px">
+      <label>最多章节</label>
+      <input id="count" value="200">
+    </div>
+  </div>
+
+  <div class="row">
+    <div>
+      <label>正文选择器（可空，自动识别）</label>
+      <input id="selContent" placeholder="例如 #content、.read-content">
+    </div>
+    <div>
+      <label>下一章链接选择器（可空）</label>
+      <input id="selNext" placeholder="例如 a.next、#next_url">
+    </div>
+  </div>
+
+  <div class="btns">
+    <button id="btnAnalyze">① 分析目录</button>
+    <button id="btnSort" style="background:#1b2c33;color:#7fe3f0;border:1px solid #1f4a54">按章节号排序</button>
+    <button id="btnRun">② 开始打包 EPUB</button>
+    <button id="btnSaveHere" style="display:none;background:#22d3ee;color:#04222b">存入上次的文件夹</button>
+    <button id="btnSaveAs" style="display:none;background:#1b2c33;color:#7fe3f0;border:1px solid #1f4a54">另存到指定位置…</button>
+    <button id="btnFolder" style="background:#1b2c33;color:#7fe3f0;border:1px solid #1f4a54">保存位置：默认下载文件夹</button>
+  </div>
+  <div class="meta" id="meta">尚未分析</div>
+
+  <label>章节清单（每行一条：网址 + 空格 + 标题，可自行删改）</label>
+  <textarea id="chlist" spellcheck="false" placeholder="点“分析目录”后自动填充"></textarea>
+
+  <details>
+    <summary>批量下载（一次抓多本）</summary>
+    <div class="batch">
+      <label>每行一个起始网址：书的目录页，或这本书的任意一章（最多 50 本）</label>
+      <textarea id="batchUrls" spellcheck="false" placeholder="https://某站/book/123456/
+https://某站/book/234567/"></textarea>
+      <div class="btns">
+        <button id="btnBatch">批量打包</button>
+        <button id="btnBatchStop">停止</button>
+      </div>
+      <div class="meta" id="batchStatus">每本单独存成一个 EPUB，写进当前保存位置；正文选择器、作者取上面的设置。</div>
+    </div>
+  </details>
+
+  <pre id="log">就绪。</pre>
+  <div class="tip">只抓页面上公开可见的文字，不解除付费或登录限制。</div>
+</div>
+
+<script src="epub.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

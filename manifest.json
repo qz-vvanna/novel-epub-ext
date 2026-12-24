@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Novel to EPUB",
+  "version": "1.7.0",
+  "description": "抓取网页小说正文与目录，打包成标准 EPUB 电子书。适用于不提供下载的在线阅读站点。",
+  "minimum_chrome_version": "102",
+  "permissions": ["scripting", "storage", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Novel to EPUB（点击打开独立工作页）",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  }
+}
