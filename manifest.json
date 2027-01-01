@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Novel to EPUB",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "抓取网页小说正文与目录，打包成标准 EPUB 电子书。适用于不提供下载的在线阅读站点。",
   "minimum_chrome_version": "102",
   "permissions": ["scripting", "storage", "tabs"],

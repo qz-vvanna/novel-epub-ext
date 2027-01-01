@@ -24,8 +24,41 @@ function log(msg) {
 
 /* ================= 书名 / 文件名清洗 ================= */
 const WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-const NOISE_TAIL = /(最新章节列表|最新章节|全文阅读|免费阅读|无弹窗|txt下载|TXT下载|全文免费阅读|全集下载|在线阅读|章节目录|目录列表|完整版|全集|全文|小说在线阅读|免费全文阅读|笔趣阁|顶点小说|新笔趣阁)+$/;
-const CHAP_HEAD = /^第\s*[0-9０-９零一二两三四五六七八九十百千万]+\s*[章节話话回卷篇集][\s:：、.．\-–—]*/;
+const NOISE_TAIL = /(最新章节列表|最新章节|全文阅读|免费阅读|无弹窗|txt下载|TXT下载|全文免费阅读|全集下载|在线阅读|章节目录|目录列表|完整版|全集|全文|小说在线阅读|免费全文阅读|内容简介|作品简介|作品介绍|书籍简介|小说简介|笔趣阁|新笔趣阁|顶点小说)+$/;
+
+/* 章节号规则（全站通用，不针对某个站）：
+   中文数字（含大写）、阿拉伯数字、全角数字；「第N章/节/節/话/話/回/卷/篇/集/部/幕」；
+   还有「序章 / 楔子 / 番外 / 终章 / 终话」这类不带编号的特别章。 */
+const CHAP_NUM = '0-9０-９零〇一二两三四五六七八九十百千万萬壹贰叁肆伍陆柒捌玖拾佰仟';
+const CHAP_UNIT = '章节節话話回卷篇集部幕';
+const CHAP_ANY_RE = new RegExp('第\\s*[' + CHAP_NUM + ']+\\s*[' + CHAP_UNIT + ']');
+const CHAP_HEAD = new RegExp('^第\\s*[' + CHAP_NUM + ']+\\s*[' + CHAP_UNIT + '][\\s:：、.．\\-–—]*');
+const CHAP_SPECIAL_RE = /^(?:序章|序幕|楔子|引子|序言|前言|尾声|尾聲|终章|終章|后记|後記|番外篇?|外传|外傳|特别篇|特別篇|最终章|最終章|終話|终话|后日谈|後日談|おまけ|あとがき)(?:[\s:：、.．\-–—]|$|[0-9０-９零一二三四五六七八九十])/;
+const CHAP_EN_RE = /^(?:chapter|ch\.?|part|vol\.?|episode|ep\.?)\s*[0-9]+/i;
+/* 「内容简介」「翻译信息+下载」这类信息页链接不是章节 */
+const INFO_LINK_RE = /(?:内容简介|作品简介|作品介绍|书籍简介|小说简介|内容介绍|作品信息|相关信息|翻譯信息|翻译信息|下載|下载)\s*[+＋]?\s*$/;
+
+function toHalfDigits(s) {
+  return String(s || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+}
+
+/* 标题文字像不像章节名（各流程共用同一套规则） */
+function isChapterTitle(raw) {
+  const t = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!t) return false;
+  if (CHAP_ANY_RE.test(t) || CHAP_SPECIAL_RE.test(t) || CHAP_EN_RE.test(t)) return true;
+  const h = toHalfDigits(t);
+  if (/^[0-9]{1,4}(?:\.[0-9]+)?\s*[.、\s]/.test(h)) return true;
+  if (/^[0-9]{1,4}(?:\.[0-9]+)?$/.test(h)) return true;
+  if (/^[（(【\[]\s*(?:[0-9]{1,4}(?:\.[0-9]+)?|[零〇一二两三四五六七八九十百千]+)\s*[)）】\]]/.test(h)) return true;
+  return false;
+}
+
+/* 标题里有没有“编号证据”，用于判断一簇链接像不像章节目录 */
+function hasChapterNumber(raw) {
+  const t = String(raw || '');
+  return CHAP_ANY_RE.test(t) || CHAP_EN_RE.test(t) || /[0-9０-９（(【\[]/.test(t);
+}
 
 /* 这一段更像站名/广告而不是书名？ */
 function looksLikeSiteText(t) {
@@ -40,7 +73,7 @@ function looksLikeSiteText(t) {
 function looksLikeChapterName(s) {
   const t = String(s || '').trim();
   if (!t) return false;
-  return CHAP_HEAD.test(t) || /^[0-9]{1,4}[.、\s]/.test(t) || /^[0-9]{1,4}$/.test(t);
+  return CHAP_HEAD.test(t) || CHAP_SPECIAL_RE.test(t) || CHAP_EN_RE.test(t) || /^[0-9]{1,4}[.、\s]/.test(t) || /^[0-9]{1,4}$/.test(t);
 }
 
 /* 把标签页标题、h1、og:title 之类的东西洗成"像书名"的样子 */
@@ -63,7 +96,10 @@ function cleanBookName(raw) {
   if (/\s+[\-–—]\s+/.test(s)) s = s.split(/\s+[\-–—]\s+/)[0].trim();
 
   /* ②'' "书名 第123章 xxx" 这种把章节尾巴切掉 */
-  s = s.replace(/^(.{2,40}?)\s*第\s*[0-9０-９零一二两三四五六七八九十百千万]+\s*[章节話话回卷篇集][\s\S]*$/u, '$1').trim();
+  s = s.replace(/^(.{2,40}?)\s*第\s*[0-9０-９零〇一二两三四五六七八九十百千万萬壹贰叁肆伍陆柒捌玖拾佰仟]+\s*[章节節话話回卷篇集部幕][\s\S]*$/u, '$1').trim();
+
+  /* ②''' "书名 作者：xxx" 这种把作者尾巴切掉 */
+  s = s.replace(/\s*[（(【\[]?\s*作\s*者\s*[:：][\s\S]*$/u, '').trim();
 
   /* ③ 去掉尾部"最新章节/免费阅读/章节目录"等噪声词 */
   s = s.replace(NOISE_TAIL, '').trim();
@@ -76,7 +112,32 @@ function cleanBookName(raw) {
   return s;
 }
 
-/* 从一份文档里找书名（优先级：og:novel:book_name > JSON-LD > 书籍信息区标题 > og:title > <title>） */
+/* 从章节链接的文字里找共同的“书名前缀”：
+   「仙童下地狱 第一章 …」「仙童下地狱 第二集」→ 仙童下地狱。
+   只在章节链接成片出现时使用（至少 3 条、且同一前缀占绝大多数）。 */
+function commonBookPrefix(doc) {
+  if (!doc) return '';
+  const counts = new Map();
+  let total = 0;
+  const re = new RegExp('^(.*?)\\s*' + CHAP_ANY_RE.source);
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const t = (a.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!t || t.length > 60) continue;
+    const m = t.match(re);
+    if (!m) continue;
+    const pre = m[1].replace(/[\s\-_|｜·—:：,，.。]+$/g, '').trim();
+    if (pre.length < 2 || pre.length > 30) continue;
+    if (CHAP_HEAD.test(pre) || looksLikeSiteText(pre)) continue;
+    counts.set(pre, (counts.get(pre) || 0) + 1);
+    total++;
+  }
+  if (total < 3) return '';
+  let best = '', n = 0;
+  for (const [k, c] of counts) if (c > n) { n = c; best = k; }
+  return (n >= 3 && n * 5 >= total * 3) ? best : '';
+}
+
+/* 从一份文档里找书名（优先级：og:novel:book_name > JSON-LD > 书籍信息区标题 > 章节链接共同前缀 > og:title > h1 > <title>） */
 function bookNameFromDoc(doc) {
   if (!doc) return '';
   const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
@@ -86,7 +147,7 @@ function bookNameFromDoc(doc) {
   };
 
   let name = meta('og:novel:book_name') || meta('og:novel:bookname') || meta('book:name')
-    || meta('og:book:title') || meta('og:title');
+    || meta('og:book:title');
 
   if (!name) {
     for (const s of doc.querySelectorAll('script[type="application/ld+json"]')) {
@@ -103,13 +164,21 @@ function bookNameFromDoc(doc) {
 
   if (!name) {
     for (const sel of ['#info h1', '.bookname h1', '.book-name', '.bookinfo h1', '.book-info h1',
-      '.booktitle', '.book-title', '.novel-title', '#bookname', 'h1']) {
+      '.booktitle', '.book-title', '.novel-title', '#bookname', '.post-title', '.entry-title']) {
       const e = doc.querySelector(sel);
       const t = e ? clean(e.textContent) : '';
       if (t && t.length <= 60 && !looksLikeChapterName(t)) { name = t; break; }
     }
   }
 
+  /* 博客/列表型页面（如按标签分页的站点）：og:title 常常只是站名，
+     这时章节链接共同的“书名 + 第N章”前缀比 og:title 可靠 */
+  if (!name) name = commonBookPrefix(doc);
+  if (!name) name = meta('og:title');
+  if (!name) {
+    const e = doc.querySelector('h1');
+    name = e ? clean(e.textContent) : '';
+  }
   if (!name) name = clean(doc.title);
   name = cleanBookName(name);
   return looksLikeChapterName(name) ? '' : name;
@@ -291,12 +360,12 @@ async function probe(tabId) {
     const [res] = await chrome.scripting.executeScript({
       target: { tabId },
       func: () => {
-        const clean = s => (s || '').replace(/\s+/g, ' ').trim();
-        const NAV = /^(上一章|下一章|上一页|下一页|上一节|下一节|目录|章节目录|返回目录|作品目录|全部章节|查看目录|章节列表|返回书页|首页|书架|排行|登录|注册|加入书签|推荐本书|投推荐票|尾页|末页|章节目录页)$/;
+        const CLEAN = s => (s || '').replace(/\s+/g, ' ').trim();
+        const NAV = /^(上一章|下一章|上一节|下一节|上一節|下一節|上一话|下一话|上一話|下一話|上一页|下一页|上一頁|下一頁|目录|目錄|章节目录|章節目錄|返回目录|返回目錄|作品目录|作品目錄|全部章节|全部章節|查看目录|查看目錄|章节列表|章節列表|返回书页|返回書頁|书籍详情|書籍詳情|返回|首页|首頁|书架|書架|排行|登录|登錄|注册|注冊|加入书签|加入書籤|推荐本书|推薦本書|投推荐票|投推薦票|尾页|尾頁|末页|末頁|章节目录页|章節目錄頁)$/;
         const meta = n => {
           const e = document.querySelector('meta[property="' + n + '"]')
             || document.querySelector('meta[name="' + n + '"]');
-          return e ? clean(e.content) : '';
+          return e ? CLEAN(e.content) : '';
         };
 
         let book = meta('og:novel:book_name') || meta('og:novel:bookname') || meta('book:name');
@@ -306,7 +375,7 @@ async function probe(tabId) {
               const j = JSON.parse(s.textContent);
               const arr = Array.isArray(j) ? j : [j];
               for (const x of arr) {
-                if (/Book|Novel/i.test(String((x && x['@type']) || '')) && x.name) { book = clean(x.name); break; }
+                if (/Book|Novel/i.test(String((x && x['@type']) || '')) && x.name) { book = CLEAN(x.name); break; }
               }
             } catch (e) { }
             if (book) break;
@@ -316,15 +385,25 @@ async function probe(tabId) {
           for (const sel of ['.bookname h1', '.book-name', '#info h1', '.bookinfo h1', '.book-info h1',
             '.booktitle', '.book-title', '.novel-title', '#bookname']) {
             const e = document.querySelector(sel);
-            if (e && clean(e.textContent)) { book = clean(e.textContent); break; }
+            if (e && CLEAN(e.textContent)) { book = CLEAN(e.textContent); break; }
           }
         }
 
-        const SKIP = /^(开始阅读|从头阅读|立即阅读|继续阅读|点击阅读|在线阅读|免费阅读|最新章节|最近更新|简介|内容简介|评论|投推荐票|加入书架|收藏本书|返回|返回顶部)$/;
-        const isChText = t =>
-          /第\s*[0-9０-９零一二两三四五六七八九十百千]+\s*[章节话回卷篇]/.test(t)
-          || /^[0-9]{1,4}[.、\s]/.test(t)
-          || /^[0-9]{1,4}$/.test(t);
+        const SKIP = /^(开始阅读|開始閱讀|从头阅读|從頭閱讀|立即阅读|立即閱讀|继续阅读|繼續閱讀|点击阅读|點擊閱讀|在线阅读|在線閱讀|免费阅读|免費閱讀|最新章节|最新章節|最近更新|简介|簡介|内容简介|內容簡介|评论|評論|投推荐票|投推薦票|加入书架|加入書架|收藏本书|收藏本書|返回|返回顶部|返回頂部)$/;
+        /* 注意：注入到页面里的函数拿不到外面的常量，这些规则必须在函数体内再写一遍 */
+        const CH_NUM = '0-9０-９零〇一二两三四五六七八九十百千万萬壹贰叁肆伍陆柒捌玖拾佰仟';
+        const CH_UNIT = '章节節话話回卷篇集部幕';
+        const isChText = t => {
+          const s = String(t || '').replace(/\s+/g, ' ').trim();
+          if (new RegExp('第\\s*[' + CH_NUM + ']+\\s*[' + CH_UNIT + ']').test(s)) return true;
+          if (/^(?:序章|序幕|楔子|引子|序言|前言|尾声|尾聲|终章|終章|后记|後記|番外篇?|外传|外傳|特别篇|特別篇|最终章|最終章|終話|终话|后日谈|後日談|おまけ|あとがき)(?:[\s:：、.．\-–—]|$|[0-9０-９零一二三四五六七八九十])/.test(s)) return true;
+          if (/^(?:chapter|ch\.?|part|vol\.?|episode|ep\.?)\s*[0-9]+/i.test(s)) return true;
+          const h = s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+          return /^[0-9]{1,4}(?:\.[0-9]+)?\s*[.、\s]/.test(h) || /^[0-9]{1,4}(?:\.[0-9]+)?$/.test(h)
+            || /^[（(【\[]\s*[0-9]{1,4}(?:\.[0-9]+)?\s*[)）】\]]/.test(h);
+        };
+        const isInfoLink = t => /(?:内容简介|作品简介|作品介绍|书籍简介|小说简介|内容介绍|作品信息|相关信息|翻譯信息|翻译信息|下載|下载)\s*[+＋]?\s*$/.test(String(t || '').trim());
+        const DETAIL_RE = /\/(?:book|novel|fiction|story)\/(?:info|detail|intro)(?:\/|$)/i;
 
         /* 只认本页这本书的链接：页面里常有"推荐/猜你喜欢/排行榜"里别的书 */
         const segsOf = u => { try { return new URL(u).pathname.split('/').filter(Boolean); } catch (e) { return []; } };
@@ -341,18 +420,27 @@ async function probe(tabId) {
           const allIds = numOf(s);
           if (dirIds.length && hereDirIds.length) return dirIds.some(i => hereDirIds.indexOf(i) >= 0);
           if (allIds.length && hereAllIds.length && allIds.some(i => hereAllIds.indexOf(i) >= 0)) return true;
-          const det = v => PATH_HINT.detail.test(v);
+          const det = v => DETAIL_RE.test(String(v || ''));
           if (det(u) || det(location.href)) return true;   /* 详情页 ↔ 章节页：交给书号聚类判 */
+          /* 标签/分类/归档/搜索列表页（例如 /search/label/书名）：列表页自己不带书号，
+             章节往往在另一个日期路径下（/2004/03/xxx.html），不能按前两段路径卡死；
+             先放行，交给调用方按标题规则和书号投票收敛 */
+          if (!hereDirIds.length && !hereAllIds.length) {
+            let herePath = '';
+            try { herePath = new URL(location.href).pathname; } catch (e) { }
+            if (/^\/(?:search\/label|search|label|tag|tags|category|categories|archive|archives|author)\//i.test(herePath)) return true;
+          }
           return s.slice(0, 2).join('/') === hereStem;
         };
 
         const links = [...document.querySelectorAll('a[href]')].map(a => {
           let u = '';
           try { u = new URL(a.getAttribute('href'), location.href).href; } catch (e) { }
-          return { u, t: clean(a.textContent) };
+          return { u, t: CLEAN(a.textContent) };
         }).filter(x => /^https?:/i.test(x.u) && x.t && x.t.length <= 60
           && sameBookHere(x.u)
           && !NAV.test(x.t.replace(/\s+/g, ''))
+          && !isInfoLink(x.t)
           && !SKIP.test(x.t.replace(/\s+/g, '')));
 
         /* 同一地址可能出现多次（例如「开始阅读」和第1章指向同一页），
@@ -369,7 +457,7 @@ async function probe(tabId) {
 
         /* 书籍详情页（不是章节）；同时取出页面自己声明的书页地址 og:url / canonical，
            这比"猜哪个链接是目录"可靠得多——推荐位里别的书的详情页不会再被当成目录 */
-        const isDetail = u => PATH_HINT.detail.test(u);
+        const isDetail = u => DETAIL_RE.test(String(u || ''));
         let canon = meta('og:url');
         if (!canon) {
           const l = document.querySelector('link[rel="canonical"]');
@@ -382,7 +470,7 @@ async function probe(tabId) {
 
         const chaptersOf = chapLike.filter(x => !isDetail(x.u));
 
-        const tocText = /^(目录|章节目录|返回目录|作品目录|全部章节|查看目录|章节列表)$/;
+        const tocText = /^(目录|目錄|章节目录|章節目錄|返回目录|返回目錄|作品目录|作品目錄|全部章节|全部章節|查看目录|查看目錄|章节列表|章節列表)$/;
         let tocUrl = '';
         if (canon && isDetail(canon) && trim(canon) !== here) tocUrl = canon;   /* 站点声明的书页 */
         if (!tocUrl) {
@@ -393,7 +481,7 @@ async function probe(tabId) {
         return {
           book,
           pageUrl: location.href,     /* 探到的到底是哪一页，调用方要核对，防止标签页已经翻到别的书 */
-          title: clean(document.title),
+          title: CLEAN(document.title),
           bookUrl: canon || '',
           toc: tocUrl,
           isToc: chaptersOf.length >= 3,
@@ -439,14 +527,20 @@ function docFromAnchors(list) {
 
 /* ================= HTTP ================= */
 function decodeHtml(buf) {
-  let html = new TextDecoder('utf-8').decode(buf);
-  const head = html.slice(0, 4000).toLowerCase();
-  const declared = /charset\s*=\s*["']?(gb2312|gbk|gb18030)/.test(head);
-  const broken = (html.match(/\uFFFD/g) || []).length > 20;
-  if (declared || broken) {
-    try { html = new TextDecoder('gbk').decode(buf); } catch (_) { }
+  const u8 = new TextDecoder('utf-8').decode(buf);
+  const head = u8.slice(0, 4000).toLowerCase();
+  const tryDec = enc => { try { return new TextDecoder(enc).decode(buf); } catch (_) { return ''; } };
+  if (/charset\s*=\s*["']?(gb2312|gbk|gb18030)/.test(head)) return tryDec('gbk') || u8;
+  if (/charset\s*=\s*["']?(big5|big5-hkscs)/.test(head)) return tryDec('big5') || u8;
+  const bad = (u8.match(/\uFFFD/g) || []).length;
+  if (bad > 20) {
+    /* 没声明编码又乱码：GBK 和 Big5 各试一次，看谁解出的乱码少就用谁 */
+    const g = tryDec('gbk'), b = tryDec('big5');
+    const score = s => (s.match(/\uFFFD/g) || []).length;
+    if (g && b) return score(b) < score(g) ? b : g;
+    if (g) return g;
   }
-  return html;
+  return u8;
 }
 
 async function fetchFast(url, ms = 12000) {
@@ -457,8 +551,14 @@ async function fetchFast(url, ms = 12000) {
       credentials: 'include', cache: 'no-store', signal: ctl.signal,
       headers: { 'Accept': 'text/html,application/xhtml+xml' }
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
     const buf = await res.arrayBuffer();
+    if (!res.ok) {
+      let sniff = '';
+      try { sniff = new TextDecoder('utf-8').decode(buf.slice(0, 4000)); } catch (_) { }
+      const err = new Error('HTTP ' + res.status);
+      if (/Just a moment|challenge-platform|cf-mitigated|Attention Required|Access Denied|人机验证|安全验证/i.test(sniff)) err.challenge = true;
+      throw err;
+    }
     if (buf.byteLength < 500) throw new Error('返回内容过短');
     return new DOMParser().parseFromString(decodeHtml(buf), 'text/html');
   } finally {
@@ -483,8 +583,10 @@ function waitTabComplete(tabId, ms = 35000) {
 }
 
 /* 备用通道：开一个后台标签页真实加载。
-   注意不要读 document.documentElement.outerHTML —— 那时页面脚本可能已经
-   把整章全文切页、只留当前页。改为在该标签页里再请求一次原始 HTML。 */
+   页面脚本可能把整章全文切页、只留当前页，所以默认优先用标签页里重新请求到的原始 HTML；
+   但两种情况下原始 HTML 不可靠，要改用标签页渲染后的 DOM：
+   ① 原始响应是“请稍候 / 人机验证”之类的拦截页（等浏览器自己过验证，最多等约 8 秒）；
+   ② 原始 HTML 只是空壳、正文是 JS 渲染出来的（渲染后的可见文字明显比原始 HTML 多）。 */
 async function fetchViaTab(url) {
   const tab = await chrome.tabs.create({ url, active: false });
   try {
@@ -494,18 +596,54 @@ async function fetchViaTab(url) {
     const [r] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: async () => {
+        const isChal = () => {
+          const t = document.title || '';
+          if (/Just a moment|Attention Required|Verifying you are human|Checking your browser|请稍候|請稍候|Access denied/i.test(t)) return true;
+          if (document.querySelector('#challenge-form, #challenge-running, #challenge-stage, #cf-challenge-running, iframe[src*="challenges.cloudflare.com"]')) return true;
+          const h = ((document.documentElement && document.documentElement.outerHTML) || '').slice(0, 8000);
+          return /challenge-platform|cf_chl_|cf-chl-|turnstile/i.test(h);
+        };
+        let guard = 0;
+        while (guard < 16 && isChal()) { await new Promise(r => setTimeout(r, 500)); guard++; }
+        const domChal = isChal();
+
+        let raw = '';
         try {
           const res = await fetch(location.href, { credentials: 'include', cache: 'no-store' });
-          const t = await res.text();
-          if (t && t.length > 800) return t;
+          raw = await res.text();
         } catch (e) { }
-        /* 拿不到原始响应就退回当前 DOM */
-        return document.documentElement.outerHTML || '';
+        const dom = (document.documentElement && document.documentElement.outerHTML) || '';
+        const visLen = h => {
+          try {
+            const d = new DOMParser().parseFromString(h || '', 'text/html');
+            d.querySelectorAll('script,style,noscript,template').forEach(n => n.remove());
+            return ((d.body && d.body.textContent) || '').replace(/\s+/g, '').length;
+          } catch (e) { return 0; }
+        };
+        const countA = h => ((h || '').match(/<a\b[^>]*\bhref\s*=/gi) || []).length;
+        const rawChal = /<title>\s*[^<]*(?:Just a moment|Attention Required|403 Forbidden|Access Denied)/i.test(raw || '')
+          || /challenge-platform|cf_chl_opt|cf-chl-/i.test((raw || '').slice(0, 5000));
+
+        if (rawChal || domChal) {
+          if (!domChal && visLen(dom) > 300) return { html: dom, blocked: false };
+          return { html: raw || dom || '', blocked: true };
+        }
+        if (!raw || raw.length < 400) return { html: dom || raw || '', blocked: false };
+
+        const rv = visLen(raw), dv = visLen(dom), ra = countA(raw), da = countA(dom);
+        const domRicher = (dv > rv * 1.4 + 250) || (ra < 3 && da > ra + 2) || (rv < 150 && dv > 500);
+        return { html: (domRicher && dom.length > 500) ? dom : raw, blocked: false };
       }
     });
 
-    if (!r || !r.result || r.result.length < 500) throw new Error('页面读取失败');
-    return new DOMParser().parseFromString(r.result, 'text/html');
+    const out = r && r.result;
+    if (out && out.blocked) {
+      const err = new Error('站点拦截（403 或人机验证），浏览器里也没能正常打开');
+      err.blocked = true;
+      throw err;
+    }
+    if (!out || !out.html || out.html.length < 500) throw new Error('页面读取失败');
+    return new DOMParser().parseFromString(out.html, 'text/html');
   } finally {
     try { await chrome.tabs.remove(tab.id); } catch (_) { }
   }
@@ -513,6 +651,8 @@ async function fetchViaTab(url) {
 
 /* 记住哪些站点直连不通，之后直接走浏览器加载，避免每章都白等超时 */
 const forceTabHosts = new Set();
+/* 浏览器标签页也打不开（403 / 人机验证）的站点：直接报错停下，别一章一章地白开标签页 */
+const blockedHosts = new Set();
 
 function hostOf(u) {
   try { return new URL(u).host; } catch (_) { return ''; }
@@ -520,15 +660,28 @@ function hostOf(u) {
 
 async function fetchDoc(url) {
   const host = hostOf(url);
+  if (host && blockedHosts.has(host)) {
+    const err = new Error('这个站返回 403 或人机验证，无法继续读取');
+    err.blocked = true;
+    throw err;
+  }
   if (host && forceTabHosts.has(host)) {
-    return await fetchViaTab(url);
+    try { return await fetchViaTab(url); }
+    catch (e) { if (e && e.blocked && host) blockedHosts.add(host); throw e; }
   }
   try {
     return await fetchFast(url, 6000);
   } catch (e) {
     if (host) forceTabHosts.add(host);
     log('    直连不行，这个站后续都改走浏览器加载');
-    return await fetchViaTab(url);
+    try { return await fetchViaTab(url); }
+    catch (e2) {
+      if (e2 && e2.blocked) {
+        if (host) blockedHosts.add(host);
+        log('    ' + e2.message + '，这个站的后续页面不再尝试');
+      }
+      throw e2;
+    }
   }
 }
 
@@ -545,21 +698,29 @@ function urlTemplate(u) {
 /* 标题不带"第N章"的站（例如「书名（1）」「分卷阅读1」「【书名】(3)」）：
    标题文字靠不住，就按"同一个书号下同一类地址"整簇取 */
 function clusterChapters(doc, baseUrl, ref) {
-  const SKIP = /^(开始阅读|立即阅读|在线阅读|从头阅读|最新章节|最新章节|加入书架|加入书签|推荐本书|投推荐票|返回目录|目录|首页|上一章|下一章|上一页|下一页|尾页|末页)$/;
+  const SKIP = /^(开始阅读|開始閱讀|立即阅读|立即閱讀|在线阅读|在線閱讀|从头阅读|從頭閱讀|最新章节|最新章節|加入书架|加入書架|加入书签|加入書籤|推荐本书|推薦本書|投推荐票|投推薦票|返回目录|返回目錄|目录|目錄|首页|首頁|上一章|下一章|上一页|下一页|上一頁|下一頁|尾页|尾页|末页|末頁)$/;
   const refIds = bookKeyOf(ref).dirIds;
   const self = normUrl(baseUrl);
+  /* 整簇时只把“最后一段（章号/文件名）”里的数字当变量，目录里的书号段原样保留：
+     不同书号目录下的同名章节文件（/book/3/1.html 与 /book/77/1.html）不能因为末段都带数字就并成一簇 */
+  const clusterTpl = u => {
+    try {
+      const x = new URL(u);
+      return x.origin + x.pathname.replace(/[^/]+$/, s => s.replace(/\d+/g, '*'));
+    } catch (_) { return ''; }
+  };
   const groups = new Map();
   for (const a of doc.querySelectorAll('a[href]')) {
     const raw = hrefOf(a);
     if (!raw || /^(javascript:|#|mailto:)/i.test(raw)) continue;
     const t = (a.textContent || '').replace(/\s+/g, ' ').trim();
-    if (!t || t.length > 40 || SKIP.test(t.replace(/\s+/g, ''))) continue;
+    if (!t || t.length > 60 || SKIP.test(t.replace(/\s+/g, '')) || INFO_LINK_RE.test(t)) continue;
     const abs = absUrl(raw, baseUrl);
     if (!/^https?:/i.test(abs) || isDetailUrl(abs)) continue;
     if (normUrl(abs) === self) continue;
     const k = bookKeyOf(abs);
     if (refIds.length && !(k.dirIds.length && k.dirIds.some(x => refIds.indexOf(x) >= 0))) continue;
-    const key = k.dirIds.length ? 'id:' + k.dirIds.join('/') : 'tpl:' + urlTemplate(abs);
+    const key = k.dirIds.length ? 'id:' + k.dirIds.join('/') : 'tpl:' + clusterTpl(abs);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ url: abs, title: t });
   }
@@ -577,15 +738,16 @@ function clusterChapters(doc, baseUrl, ref) {
     if (s > bestScore) { bestScore = s; best = arr; }
   }
   if (!best || best.length < 2) return [];
-  const digits = best.filter(x => /[0-9０-９（(【\[]/.test(x.title)).length;
-  if (digits * 2 < best.length) return [];            /* 标题里连数字都没有，不像章节列表 */
+  /* 标题里要有编号证据（阿拉伯数字、中文数字、括号编号、「第N章」都算） */
+  const digits = best.filter(x => hasChapterNumber(x.title)).length;
+  if (digits * 2 < best.length) return [];
 
   const out = [], byKey = new Map();
   for (const x of best) {
     const kb = chapterBase(x.url);
     const prev = byKey.get(kb);
     if (prev) {   /* 同一章出现两次（"开始阅读"和第一章同址）：留更像章节标题的那个 */
-      if (!/[0-9０-９（(【\[]/.test(prev.title) && /[0-9０-９（(【\[]/.test(x.title)) prev.title = x.title;
+      if (!hasChapterNumber(prev.title) && hasChapterNumber(x.title)) prev.title = x.title;
       continue;
     }
     const it = { url: x.url, title: x.title };
@@ -596,7 +758,7 @@ function clusterChapters(doc, baseUrl, ref) {
 }
 
 function chaptersFromDoc(doc, baseUrl, bookBase, diag, loose) {
-  const NAV = /^(上一章|下一章|上一页|下一页|上一节|下一节|目录|章节目录|返回目录|作品目录|全部章节|查看目录|章节列表|返回书页|首页|书架|排行|登录|注册|加入书签|推荐本书|投推荐票|尾页|末页|章节目录页)$/;
+  const NAV = /^(上一章|下一章|上一页|下一页|上一节|下一节|上一節|下一節|上一话|下一话|上一話|下一話|上一頁|下一頁|目录|目錄|章节目录|章節目錄|返回目录|返回目錄|作品目录|作品目錄|全部章节|全部章節|查看目录|查看目錄|章节列表|章節列表|返回书页|返回書頁|首页|首頁|书架|書架|排行|登录|登錄|注册|注冊|加入书签|加入書籤|推荐本书|推薦本書|投推荐票|投推薦票|尾页|尾頁|末页|末頁|章节目录页|章節目錄頁)$/;
   const ref = bookBase || baseUrl;
   const self = normUrl(baseUrl);
   const cand = [], seen = new Set();
@@ -610,11 +772,9 @@ function chaptersFromDoc(doc, baseUrl, bookBase, diag, loose) {
     const t = (a.textContent || '').replace(/\s+/g, ' ').trim();
     if (!t || t.length > 60) continue;
     if (NAV.test(t.replace(/\s+/g, ''))) continue;
+    if (INFO_LINK_RE.test(t)) { why('是信息页链接不是章节', t, absUrl(raw, baseUrl)); continue; }
 
-    const isCh = /第\s*[0-9０-９零一二两三四五六七八九十百千]+\s*[章节话回卷篇]/.test(t)
-      || /^[0-9]{1,4}[.、\s]/.test(t)
-      || /^[0-9]{1,4}$/.test(t);
-    if (!isCh) { why('文字不像章节', t, absUrl(raw, baseUrl)); continue; }
+    if (!isChapterTitle(t)) { why('文字不像章节', t, absUrl(raw, baseUrl)); continue; }
 
     const abs = absUrl(raw, baseUrl);
     if (!/^https?:/i.test(abs)) continue;
@@ -653,16 +813,15 @@ function prependStartIfChapter(list, start, doc) {
   let rawT = '';
   try { const h = doc.querySelector('h1'); rawT = (h && h.textContent) || doc.title || ''; } catch (_) { }
   const t = tidyChapter(String(rawT).replace(/\s+/g, ' ').trim(), '');
-  /* 标题里带"第 N 章/节"、或者和清单里第一条是同一个地址形态（/read/书号/章节号），都算章节页 */
-  const chapLike = /第\s*[0-9０-９零一二两三四五六七八九十百千]+\s*[章节话回卷篇]/.test(t)
-    || /^[0-9]{1,4}[.、\s]/.test(t) || /^[0-9]{1,4}$/.test(t)
+  /* 标题里带"第 N 章/节/话"、或者是序章/番外这类特别章，或者和清单里第一条是同一个地址形态，都算章节页 */
+  const chapLike = isChapterTitle(t)
     || (urlTemplate(start) && urlTemplate(start) === urlTemplate(list[0].url));
   if (!t || !chapLike) return list;
   return [{ url: start, title: t }].concat(list);
 }
 
 function findTocLink(doc, baseUrl) {
-  const texts = /^(目录|章节目录|返回目录|作品目录|全部章节|查看目录|章节列表|书籍详情|本书详情|作品详情|返回书页)$/;
+  const texts = /^(目录|目錄|章节目录|章節目錄|返回目录|返回目錄|作品目录|作品目錄|全部章节|全部章節|查看目录|查看目錄|章节列表|章節列表|完整目录|完整目錄|查看完整目录|所有章节|所有章節|全部目录|全部目錄|书籍详情|書籍詳情|本书详情|本書詳情|作品详情|作品詳情|返回书页|返回書頁)$/;
   const self = normUrl(baseUrl);
   let detail = '';
   for (const a of doc.querySelectorAll('a[href]')) {
@@ -702,7 +861,7 @@ function tocCandidates(doc, baseUrl) {
     out.push(abs);
   };
   push(declaredBookUrl(doc, baseUrl));
-  const texts = /^(目录|章节目录|返回目录|作品目录|全部章节|查看目录|章节列表|书籍详情|本书详情|作品详情|返回书页)$/;
+  const texts = /^(目录|目錄|章节目录|章節目錄|返回目录|返回目錄|作品目录|作品目錄|全部章节|全部章節|查看目录|查看目錄|章节列表|章節列表|完整目录|完整目錄|查看完整目录|所有章节|所有章節|全部目录|全部目錄|书籍详情|書籍詳情|本书详情|本書詳情|作品详情|作品詳情|返回书页|返回書頁)$/;
   for (const a of doc.querySelectorAll('a[href]')) {
     const t = (a.textContent || '').replace(/\s+/g, '').trim();
     const abs = absUrl(hrefOf(a), baseUrl);
@@ -713,17 +872,94 @@ function tocCandidates(doc, baseUrl) {
   return out;
 }
 
+/* 目录分页：有些站的目录/标签页很长，拆成好几个列表页，页底挂「下一页」。
+   只在“本页已经有成片章节链接”时顺着下一页继续收；收上来的章节还要求同一种地址形态，
+   免得把下一页里侧栏推荐的其他书带进来。 */
+function isPagerText(t) {
+  const s = String(t || '').replace(/\s+/g, '').trim();
+  return /^(下一页|下页|下一頁|下頁|next|nextpage|›|»|>)$/i.test(s);
+}
+/* 列表页"同一页"的判定必须带上查询串：很多站翻页是 ?page=2 / ?start=20，只比路径会当成同一页 */
+function pageKey(u) {
+  try { const x = new URL(u); return x.origin + x.pathname.replace(/\/+$/, '') + x.search; } catch (_) { return String(u || ''); }
+}
+function nextTocPageUrl(doc, pageUrl) {
+  const self = pageKey(pageUrl);
+  let herePath = '';
+  try { const u = new URL(pageUrl); herePath = u.origin + u.pathname; } catch (_) { return ''; }
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const txt = (a.textContent || '').replace(/\s+/g, '').trim();
+    if (!isPagerText(txt)) continue;
+    const abs = absUrl(hrefOf(a), pageUrl);
+    if (!/^https?:/i.test(abs)) continue;
+    if (pageKey(abs) === self) continue;
+    try {
+      const u = new URL(abs);
+      if (u.origin + u.pathname !== herePath) continue;   /* 只跟同一列表路径的翻页链接 */
+    } catch (_) { continue; }
+    return abs;
+  }
+  return '';
+}
+function dominantTemplate(list) {
+  const cnt = new Map();
+  for (const it of list) { const k = urlTemplate(it.url); if (k) cnt.set(k, (cnt.get(k) || 0) + 1); }
+  let best = '', n = 0;
+  for (const [k, c] of cnt) if (c > n) { n = c; best = k; }
+  return { tpl: best, n, total: list.length };
+}
+async function expandTocByPages(list, pageUrl) {
+  if (list.length < 3) return list;
+  const out = list.slice();
+  const seen = new Set(out.map(x => chapterBase(x.url)));
+  const seenPage = new Set([pageKey(pageUrl)]);
+  let curUrl = pageUrl, curDoc = null;
+  try { curDoc = await fetchDoc(curUrl); } catch (_) { return out; }
+  for (let step = 0; step < 30; step++) {
+    const next = nextTocPageUrl(curDoc, curUrl);
+    if (!next || seenPage.has(pageKey(next))) break;
+    seenPage.add(pageKey(next));
+    let d;
+    try { d = await fetchDoc(next); } catch (_) { break; }
+    let got = chaptersFromDoc(d, next, next);
+    if (!got.length) got = chaptersFromDoc(d, next, next, null, true);
+    if (!got.length) break;
+    const dom = dominantTemplate(got);
+    if (dom.tpl && dom.n * 5 >= dom.total * 3) got = got.filter(x => urlTemplate(x.url) === dom.tpl);
+    let added = 0;
+    for (const it of got) {
+      const k = chapterBase(it.url);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(it);
+      added++;
+    }
+    if (!added) break;
+    curDoc = d;
+    curUrl = next;
+  }
+  return out;
+}
+
 /* ================= 正文提取 ================= */
 const COMMON_SELECTORS = [
   /* 有些站把整章全文放在隐藏容器里，页面上的分页是 JS 切的，
      读这个容器就能一次拿到完整一章，不用翻页 */
   '#source', '#chapter-source', '#fulltext', '#full-content',
-  '#bookContent', '#chaptercontent', '#chapter-content', '#content', '#booktxt', '#nr1', '#txtcontent',
-  '#read-content', '.read-content', '.readcontent', '.content', '.showtxt', '.txtnav',
-  '.article-content', '.chapter-content', '.novel-content', 'article'
+  /* 明确是正文容器的放前面；通用名 .content 放最后，避免抓到包含侧栏的整页外层 */
+  '#chapterContent', '#chapter-content', '#chaptercontent', '#bookContent', '#bookcontent',
+  '#contentBox', '#content-box', '#BookText', '#booktext', '#booktxt', '#nr1', '#nr',
+  '#txtContent', '#txtcontent', '#htmlContent', '#readContent', '#read-content', '#readcontent',
+  '#articleContent', '#article-content', '#chapterText', '#chapter-text', '#novelcontent', '#novel-content',
+  '.post-body', '.post-content', '.post-entry', '.post_content', '.entry-content', '.entry-body',
+  '.article-content', '.article-body', '.article_content', '.chapter-content', '.chapter_content',
+  '.chapter-body', '.chapter-text', '.chapterText', '.read-content', '.readcontent', '.read-content-body',
+  '.novel-content', '.novelcontent', '.txt-content', '.txtcontent', '.text-content', '.showtxt', '.txtnav',
+  '.contentbox', '.content-box', 'article',
+  '#content', '#content1', '.content'
 ];
 
-const DROP = 'script,style,iframe,noscript,ins,header,footer,nav,form,button,.ad,.ads,.adsbygoogle,.advert,.bottem,.bottem1,.bottem2,.page_chapter,.readpage,.bookname,.bookinfo,.nav';
+const DROP = 'script,style,iframe,noscript,ins,header,footer,nav,form,button,.ad,.ads,.adsbygoogle,.advert,.bottem,.bottem1,.bottem2,.page_chapter,.readpage,.bookname,.bookinfo,.nav,.post-footer,.post-share,.related,.recommend,.comments,#comments,.breadcrumb,.pagination,.pager,.page-nav,.toolbar,.chapter-nav,.nav-tools,.entry-footer,.post-meta';
 
 function pickContent(doc, sel) {
   if (sel) {
@@ -747,6 +983,21 @@ function pickContent(doc, sel) {
   return best;
 }
 
+/* 正文里混进来的站点广告/导航水词（整行匹配才删，宁可漏删也不误删正文） */
+function isJunkPara(s) {
+  const t = String(s || '').trim();
+  if (!t) return true;
+  if (t.length > 120) return false;
+  if (/^(?:本章未完|本章尚未|本章还没有|章未完)/.test(t) && /(?:下一页|下一頁|继续|繼續|点击|點擊|未完)/.test(t)) return true;
+  if (/^(?:请|請)?(?:点击|點擊|点|點)(?:下一页|下一頁|下页|下頁)/.test(t)) return true;
+  if (/^[（(【\[]?\s*本章完\s*[）)】\]]?[。.!！]?$/.test(t)) return true;
+  if (/^(?:天才一秒记住|一秒记住|记住本站|請記住本站|请记住本站|请记住本书|请收藏本站|收藏本站|本站网址|本站地址|最新网址|最新地址|手机版阅读网址|手机用户请|移动用户请|为了方便阅读|欢迎来到本站|推荐收藏本站)/.test(t)) return true;
+  if (/^(?:https?:\/\/|www\.)\S+$/i.test(t)) return true;
+  if (/^(?:上一[章页節节篇]|下一[章页節节篇]|返回目录|返回目錄|目录|目錄|加入书签|加入書籤|推荐本书|推薦本書|投推荐票|投推薦票|章节目录|章節目錄|返回顶部|返回頂部|回到顶部)(?:\s+.*)?$/.test(t)) return true;
+  if (/^[（(【\[]?(?:笔趣阁|顶点小说|新笔趣阁|飘天文学|书趣阁|uu看书|UU看书|番茄小说|起点中文网|17k小说网|纵横中文网|笔下文学|铅笔小说|无错小说网)[）)】\]]?[\s.。:：\-—]*(?:www\.)?[a-z0-9.-]*\s*$/i.test(t)) return true;
+  return false;
+}
+
 /* 把元素转成段落数组：textContent 为准，手动补换行 */
 function parasOf(el) {
   const clone = el.cloneNode(true);
@@ -758,15 +1009,34 @@ function parasOf(el) {
   const raw = clone.textContent || '';
   return raw
     .replace(/\r/g, '')
+    .replace(/[\u200b-\u200f\u202a-\u202e\ufeff]/g, '')
     .split('\n')
     .map(s => s.replace(/[ \t\u00a0\u3000]+/g, ' ').trim())
-    .filter(Boolean);
+    .filter(s => s && !isJunkPara(s));
 }
 
 function extract(doc, sel) {
   const el = pickContent(doc, sel);
   if (!el) return { paras: [] };
   return { paras: parasOf(el) };
+}
+
+/* 有些站的正文容器里还带着章节标题，抓完会重复显示一遍：开头的段落和标题一样就去掉 */
+function normTitleText(s) {
+  return String(s || '').replace(/[\s\u3000]+/g, '')
+    .replace(/[，,。.！!？?：:；;、\-—_·"“”'‘’()（）\[\]【】《》「」『』]/g, '');
+}
+function stripLeadingTitle(paras, title) {
+  if (!paras || !paras.length || !title) return paras;
+  const t = normTitleText(title);
+  if (!t) return paras;
+  let i = 0;
+  while (i < paras.length && i < 2) {
+    const p = normTitleText(paras[i]);
+    if (p && (p === t || (p.length >= 4 && t.indexOf(p) >= 0))) i++;
+    else break;
+  }
+  return i ? paras.slice(i) : paras;
 }
 
 /* ================= 一章多页合并 ================= */
@@ -780,7 +1050,11 @@ async function collectChapter(startUrl, sel, onStep) {
     seen.add(url);
     const doc = await fetchDoc(url);
     const p = extract(doc, sel).paras;
-    paras.push(...p);
+    /* 翻页处常常把上一页最后一段再印一遍，连续重复的行只留一条 */
+    for (const line of p) {
+      if (paras.length && paras[paras.length - 1] === line) continue;
+      paras.push(line);
+    }
     pages++;
 
     /* 找同一章的下一页 */
@@ -802,7 +1076,7 @@ function findNextChapter(doc, sel, currentUrl) {
     try {
       const a = doc.querySelector(sel);
       if (a) {
-        const abs = absUrl(a.getAttribute('href'), currentUrl);
+        const abs = absUrl(hrefOf(a), currentUrl);
         if (/^https?:/i.test(abs) && !sameChapter(abs, currentUrl)) return abs;
       }
     } catch (_) { }
@@ -821,8 +1095,8 @@ function findNextChapter(doc, sel, currentUrl) {
     && !sameChapter(x.abs, currentUrl)
     && sameBook(x.abs, currentUrl));      /* "下一章"也可能链到别的书，别跟过去 */
 
-  let hit = items.find(x => /^下一[章节回]$/.test(x.text));
-  if (!hit) hit = items.find(x => /下一[章节回]/.test(x.text) && x.text.length <= 10);
+  let hit = items.find(x => /^下一[章节節话話回]$/.test(x.text) || x.text === '下章');
+  if (!hit) hit = items.find(x => /下一[章节節话話回]/.test(x.text) && x.text.length <= 10);
   if (!hit) hit = items.find(x => /next/.test(x.hint) && !/page|pager|pre|prev/.test(x.hint));
   return hit ? hit.abs : '';
 }
@@ -1010,6 +1284,17 @@ async function analyze() {
         detected.toc = backup.toc;
         log('没有更合适的目录页，用这个：' + backup.toc.slice(0, 90) + '（书名可能不符，请核对）');
       }
+    }
+
+    /* 目录/标签页分页：列表页很长时会拆成好几页，顺着页底的「下一页」把后面的章节也收进来 */
+    if (list.length >= 3) {
+      try {
+        const ext = await expandTocByPages(list, detected.toc || start);
+        if (ext.length > list.length) {
+          log('目录还有分页，顺着下一页又收了 ' + (ext.length - list.length) + ' 章');
+          list = ext;
+        }
+      } catch (_) { }
     }
 
     /* 起始页自己就是第一章（清单是从这一页上取的）时，把这一章补回清单开头 */
@@ -1305,8 +1590,9 @@ async function run() {
 
         log('[' + (chapters.length + 1) + '] ' + (item.title || item.url).slice(0, 60));
         try {
-          const { paras, pages } = await collectChapter(item.url, selC,
+          const got = await collectChapter(item.url, selC,
             n => log('    本章第 ' + n + ' 页…'));
+          let paras = got.paras, pages = got.pages;
           if (!paras.length) { log('    正文为空，跳过'); continue; }
 
           let ct = item.title;
@@ -1317,10 +1603,16 @@ async function run() {
               ct = tidyChapter(((h1 && h1.textContent) || d.title || ''), book);
             } catch (_) { }
           }
+          paras = stripLeadingTitle(paras, ct);
+          if (!paras.length) { log('    正文为空，跳过'); continue; }
           chapters.push({ title: ct || ('第 ' + (chapters.length + 1) + ' 章'), paras });
           log('    ✓ ' + paras.length + ' 段' + (pages > 1 ? '（合并 ' + pages + ' 页）' : ''));
         } catch (e) {
           log('    失败：' + e.message);
+          if (e && e.blocked) {
+            log('    这个站被拦截，停止抓取；已抓到的 ' + chapters.length + ' 章仍会打包');
+            break;
+          }
         }
         $('meta').textContent = '已抓 ' + chapters.length + ' 章…';
         await new Promise(r => setTimeout(r, 300));
@@ -1341,12 +1633,11 @@ async function run() {
         const first = extract(doc, selC).paras;
         if (!first.length) { log('    正文为空，停止'); break; }
 
-        const { paras, pages } = await collectChapter(cur, selC, n => log('    本章第 ' + n + ' 页…'));
-        chapters.push({
-          title: tidyChapter(((h1 && h1.textContent) || doc.title || ''), book) || ('第 ' + (chapters.length + 1) + ' 章'),
-          paras
-        });
-        log('    ✓ ' + paras.length + ' 段' + (pages > 1 ? '（合并 ' + pages + ' 页）' : ''));
+        const got = await collectChapter(cur, selC, n => log('    本章第 ' + n + ' 页…'));
+        const ct = tidyChapter(((h1 && h1.textContent) || doc.title || ''), book) || ('第 ' + (chapters.length + 1) + ' 章');
+        const paras = stripLeadingTitle(got.paras, ct);
+        chapters.push({ title: ct, paras });
+        log('    ✓ ' + paras.length + ' 段' + (got.pages > 1 ? '（合并 ' + got.pages + ' 页）' : ''));
 
         cur = findNextChapter(doc, selN, cur);
         if (!cur) { log('    找不到下一章了'); break; }
@@ -1421,7 +1712,7 @@ function chapterNoOf(title, url) {
   const t = String(title || '')
     .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
     .replace(/\s+/g, ' ');
-  let m = t.match(/第\s*([0-9]+(?:\.[0-9]+)?|[零〇一壹二贰两叁三肆四伍五陆六柒七捌八玖九十拾百佰千仟万萬]+)\s*[章节話话回卷篇集部]/);
+  let m = t.match(/第\s*([0-9]+(?:\.[0-9]+)?|[零〇一壹二贰两叁三肆四伍五陆六柒七捌八玖九十拾百佰千仟万萬]+)\s*[章节節话話回卷篇集部幕]/);
   if (m) {
     const v = /^[0-9]/.test(m[1]) ? Number(m[1]) : cnToNum(m[1]);
     if (!isNaN(v)) return v;
